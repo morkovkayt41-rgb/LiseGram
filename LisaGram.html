@@ -1,6 +1,8 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>LisaGram</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data: blob:; media-src blob:; connect-src https://memkuwunkuldrnabtmfl.supabase.co wss://memkuwunkuldrnabtmfl.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@500&family=Unbounded:wght@500;700&display=swap">
 <style>
 /* Layout: one full-height shell. Chat list left, conversation right; on phones one pane at a time. Admin panel replaces the shell. */
@@ -308,7 +310,7 @@ h2{font-size:19px}h3{font-size:15px}
 <div id="root"></div>
 <div id="sheetHost"></div>
 <div id="toastHost"></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.0/dist/umd/supabase.js"></script>
 
 <script>
 (function(){
@@ -376,7 +378,7 @@ function makeSbDb(sb){
 var db=null;
 var me=null,accounts=new Map(),contacts=new Map(),msgIn=[],msgOut=[],groups=new Map(),gmem=new Map(),msgGrp=[],announce=null,logs=[],unsubs=[],logUnsub=null;
 var authMode='welcome',gen=null;
-var tab='chats',fn=null,peer=null,adminTab='users',adminOpen=false,sheetUser=null,pendingCode=null,msgCountCache=null;
+var stkPack=0,tab='chats',fn=null,peer=null,adminTab='users',adminOpen=false,sheetUser=null,pendingCode=null,msgCountCache=null;
 var readMap={},annSeen=0,numbersMap=new Map(),shopMap=new Map(),itemsMap=new Map(),shopTab='gift';
 
 /* ---------- appearance ---------- */
@@ -429,7 +431,8 @@ function genSvg(seed,pal,style){
 function artHtml(art,rar,px){
   if(!art)return '<div class="art"></div>';
   var st=px?' style="width:'+px+'px"':'';
-  if(art.k==='g')return '<div class="art rar-'+(rar||'common')+'"'+st+'>'+genSvg(art.seed|0,art.pal|0,art.style|0)+'</div>';
+  var rr=(rar==='rare'||rar==='epic'||rar==='legendary')?rar:'common';
+  if(art.k==='g')return '<div class="art rar-'+rr+'"'+st+'>'+genSvg(art.seed|0,art.pal|0,art.style|0)+'</div>';
   var h=(art.h|0)%360;
   return '<div class="art" style="'+(px?'width:'+px+'px;':'')+'background:linear-gradient(135deg,hsl('+h+' 70% 64%),hsl('+((h+40)%360)+' 70% 46%))"><span class="em">'+esc(art.e||'🎁')+'</span></div>';
 }
@@ -483,7 +486,7 @@ function renderAuth(){
     var last=null;
     r.innerHTML='<div class="auth">'+brand()+'<h2>Вход</h2><div class="card">'+
       '<div class="field"><label for="lId">Номер</label><input id="lId" class="input mono" inputmode="numeric" autocomplete="off" placeholder="000 000 000" value="'+(last?fmtNum(last.id):'')+'"></div>'+
-      '<div class="field"><label for="lCode">Код</label><input id="lCode" class="input mono" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="000000"></div>'+
+      '<div class="field"><label for="lCode">Код</label><input id="lCode" class="input mono" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="00000000"></div>'+
       '<div class="err" id="authErr" role="alert"></div>'+
       '<button class="btn primary" data-act="do-login">Войти</button>'+
       '<p class="muted" style="margin:0;font-size:13px">Введите номер и код, которые вы записали при регистрации.</p></div>'+
@@ -504,7 +507,18 @@ function rememberCode(id,code){/* коды больше нигде не хран
 function authErr(t){var e=$('#authErr');if(e)e.textContent=t||''}
 function busy(btn,on){if(btn)btn.disabled=on}
 
-var EM=function(n){return n+'@lisagram.app'};
+var AUTH_DOMAIN='lisagram.app';
+var EM=function(n){return n+'@'+AUTH_DOMAIN};
+function authMsg(e){
+  var m=(e&&e.message)||'',st=e&&e.status;
+  if(st===429||/rate limit|too many/i.test(m))return 'Слишком много попыток. Подождите немного и повторите';
+  if(/signups? (are )?(not allowed|disabled)|not allowed for this instance/i.test(m))return 'Регистрация выключена в Supabase: Authentication → Sign In / Providers → включите Allow new users to sign up';
+  if(/captcha/i.test(m))return 'В Supabase включена Captcha: отключите её в Authentication → Attack Protection';
+  if(/already|registered|exists|duplicate/i.test(m)){gen=null;genCreds();return 'Номер уже занят, сгенерирован новый. Нажмите «Создать» ещё раз'}
+  if(/email.*(invalid|not valid)|invalid.*email/i.test(m))return 'Supabase не принял служебный адрес входа. Смените AUTH_DOMAIN в начале скрипта на домен, который вам принадлежит';
+  if(/not confirmed/i.test(m))return 'В Supabase отключите Confirm email: Authentication → Sign In / Providers → Email';
+  return dbErr(e);
+}
 function genCreds(){
   var tries=0;
   function attempt(){
@@ -512,7 +526,7 @@ function genCreds(){
     return sb.rpc('number_free',{n:id}).then(function(r){
       if(r.error)throw r.error;
       if(!r.data&&tries<6)return attempt();
-      gen={id:id,code:rnd(6)};renderAuth();
+      gen={id:id,code:rnd(8)};renderAuth();
     });
   }
   return attempt().catch(function(e){toast(dbErr(e))});
@@ -531,22 +545,22 @@ function doCreate(btn){
       if(!x.data.session){authErr('В Supabase отключите Confirm email: Auth → Providers → Email');busy(btn,false);return}
       return enter(g.id,{first:true,code:g.code});
     });
-  }).catch(function(e){authErr(dbErr(e));busy(btn,false)});
+  }).catch(function(e){authErr(authMsg(e));busy(btn,false)});
 }
 function doLogin(btn){
   var id=($('#lId').value||'').replace(/\D/g,''),code=($('#lCode').value||'').replace(/\D/g,'');
   if(id.length!==9){authErr('Номер состоит из 9 цифр');return}
-  if(code.length!==6){authErr('Код состоит из 6 цифр');return}
+  if(code.length<6||code.length>8){authErr('Код состоит из 6–8 цифр');return}
   busy(btn,true);authErr('');
   sb.rpc('resolve_number',{n:id}).then(function(r){
     if(r.error)throw r.error;
     var base=r.data;
-    if(!base){authErr('Аккаунт с таким номером не найден');busy(btn,false);return}
+    if(!base){authErr('Неверный номер или код');busy(btn,false);return}
     return sb.auth.signInWithPassword({email:EM(base),password:code}).then(function(x){
-      if(x.error){authErr(x.error.status===429?'Слишком много попыток. Подождите немного':'Неверный код');busy(btn,false);return}
+      if(x.error){authErr(/not confirmed|rate limit|too many/i.test(x.error.message||'')||x.error.status===429?authMsg(x.error):'Неверный код');busy(btn,false);return}
       return enter(base,{});
     });
-  }).catch(function(e){authErr(dbErr(e));busy(btn,false)});
+  }).catch(function(e){authErr(authMsg(e));busy(btn,false)});
 }
 
 /* ---------- session ---------- */
@@ -678,7 +692,7 @@ function paintSide0(){
       '<p class="muted" style="margin:0;font-size:13px">Настройки сохраняются на этом устройстве.</p></div>';
   }else if(T==='info'){
     b.innerHTML='<div class="prof info">'+
-      '<div class="blk"><h3>LisaGram</h3><p>Мессенджер без привязки к телефону. Аккаунт создаётся за секунду: система выдаёт номер из 9 цифр и код из 6 цифр.</p></div>'+
+      '<div class="blk"><h3>LisaGram</h3><p>Мессенджер без привязки к телефону. Аккаунт создаётся за секунду: система выдаёт номер из 9 цифр и код из 8 цифр.</p></div>'+
       '<div class="blk"><h3>Как войти</h3><p>Введите номер и код. Код вводится вручную и нигде не подставляется сам. Если код забыт, попросите сбросить его администратора или техподдержку.</p></div>'+
       '<div class="blk"><h3>Коллекционные номера</h3><p>Красивые номера вроде +888 или +999 выдаёт администрация. С таким номером можно входить и добавляться в контакты.</p></div>'+
       '<div class="blk"><h3>Галочка</h3><p>Галочка рядом с именем означает, что администрация подтвердила аккаунт. Выдать её могут только администратор и владелец.</p></div>'+
@@ -750,10 +764,12 @@ function msgHtml(x,lab){
   if(x.type==='file')return '<div class="b '+w+'">'+lb+'<button class="link" data-act="dl" data-path="'+esc(x.filePath)+'" data-name="'+esc(x.fileName||'file')+'">'+icon('clip')+' '+esc(x.fileName||'Файл')+'</button><small>'+fmtSize(x.fileSize)+' · '+tm(x.ts)+'</small></div>';
   return '<div class="b '+w+'">'+lb+esc(x.text)+'<small>'+tm(x.ts)+'</small></div>';
 }
+var FILE_OK=['image/jpeg','image/png','image/gif','image/webp','video/mp4','video/webm','audio/mpeg','audio/ogg','audio/webm','application/pdf','text/plain','application/zip'];
 function fmtSize(n){n=n||0;return n<1048576?Math.max(1,Math.round(n/1024))+' КБ':(n/1048576).toFixed(1)+' МБ'}
 function sendFile(f){
   if(!f||!peer||me.banned)return;
   if(f.size>25*1024*1024){toast('Файл больше 25 МБ');return}
+  if(FILE_OK.indexOf(f.type)<0){toast('Этот тип файла не разрешён. Можно: изображения, видео, аудио, PDF, TXT, ZIP');return}
   var to=peer,path=me.authId+'/'+Date.now()+'_'+(f.name.replace(/[^\w.\-]+/g,'_').slice(-80)||'file');
   toast('Загрузка файла…');
   sb.storage.from('chat-files').upload(path,f,{contentType:f.type||'application/octet-stream'}).then(function(r){
@@ -950,6 +966,11 @@ function buyItem(sid,to,note,btn){
   btn.disabled=true;
   sb.rpc('buy_item',{p_shop:sid,p_to:to,p_note:note||''}).then(function(r){if(r.error)throw r.error;closeSheet();toast(to===me.id?'Куплено':'Подарок отправлен')}).catch(function(e){toast(dbErr(e));btn.disabled=false});
 }
+function openItemGive(iid){
+  var d=itemsMap.get(iid);if(!d)return;
+  var opts=contactOptions(peer);
+  openSheet('<div style="max-width:200px;width:100%;margin-inline:auto">'+artHtml(d.art,d.rarity)+'</div><h2>Подарить «'+esc(d.name)+'»</h2>'+(opts?'<div class="field"><label for="rcv">Кому</label><select id="rcv" class="input">'+opts+'</select></div><p class="muted" style="margin:0;font-size:13px">Предмет перейдёт к получателю, у вас он исчезнет.</p><button class="btn primary" data-act="item-give-go" data-id="'+iid+'">Подарить</button>':'<p class="muted" style="margin:0">Сначала добавьте контакт.</p>')+'<button class="btn" data-act="sheet-x">Закрыть</button>');
+}
 function giveItem(iid,to,btn){
   var d=itemsMap.get(iid);if(!d||!accounts.get(to))return;
   btn.disabled=true;
@@ -995,7 +1016,7 @@ document.addEventListener('click',function(e){
     case 'logout':logout();break;
     case 'self-reset':{
       if(!el.dataset.arm){el.dataset.arm='1';el.textContent='Точно сбросить? Старый код перестанет работать';break}
-      var nc=rnd(6);sb.auth.updateUser({password:nc}).then(function(r){
+      var nc=rnd(8);sb.auth.updateUser({password:nc}).then(function(r){
         if(r.error)throw r.error;
         openSheet('<h2>Новый код входа</h2><div class="credbox"><div class="cred"><small>Номер</small><b>'+fmtNum(me.id)+'</b></div><div class="cred"><small>Код</small><b>'+nc+'</b></div></div><p class="muted" style="margin:0;font-size:13px">Старый код больше не работает. Запишите новый.</p><button class="btn primary" data-act="sheet-x">Готово</button>');
       }).catch(function(er){toast(dbErr(er))});break}
@@ -1087,7 +1108,7 @@ document.addEventListener('click',function(e){
     case 'verify':{var tv=accounts.get(sheetUser);if(tv&&can('verify'))upd(tv.id,{verified:!tv.verified},(tv.verified?'снял галочку у ':'выдал галочку ')+tv.username,tv.verified?'Галочка снята':'Галочка выдана');break}
     case 'prem':{var t2=accounts.get(sheetUser);if(t2)upd(t2.id,{premium:!t2.premium},(t2.premium?'снял Премиум у ':'выдал Премиум ')+t2.username,t2.premium?'Премиум снят':'Премиум выдан');break}
     case 'ban':{var t3=accounts.get(sheetUser);if(t3&&canTarget(t3))upd(t3.id,{banned:!t3.banned},(t3.banned?'разблокировал ':'заблокировал ')+t3.username,t3.banned?'Разблокирован':'Заблокирован');break}
-    case 'reset':{var t4=accounts.get(sheetUser);if(!t4)break;var c=rnd(6);sb.rpc('admin_reset_code',{target:t4.id,new_code:c}).then(function(r){if(r.error)throw r.error;pendingCode=c;addLog('сбросил код входа у '+t4.username);renderUserSheet()}).catch(function(er){toast(dbErr(er))});break}
+    case 'reset':{var t4=accounts.get(sheetUser);if(!t4)break;var c=rnd(8);sb.rpc('admin_reset_code',{target:t4.id,new_code:c}).then(function(r){if(r.error)throw r.error;pendingCode=c;addLog('сбросил код входа у '+t4.username);renderUserSheet()}).catch(function(er){toast(dbErr(er))});break}
     case 'del':{
       var t5=accounts.get(sheetUser);if(!t5||!canTarget(t5))break;
       if(!el.dataset.arm){el.dataset.arm='1';el.textContent='Точно удалить? Нажмите ещё раз';break}
